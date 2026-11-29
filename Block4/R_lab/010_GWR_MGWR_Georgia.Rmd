@@ -1,0 +1,273 @@
+---
+title: "Multiscale Geographically Weighted Regression: Georgia"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+---
+
+This example models median income across Georgia counties, USA. 
+
+- Standard GWR uses one (common) adaptive bandwidth for all coefficients.  
+- Multiscale GWR (MGWR) allows a different bandwidth for each coefficient, including the intercept.
+
+
+Adapted from [Lex Comber](https://bookdown.org/lexcomber/GEOG5917/practical-3-modelling-with-regression-and-gwr.html).
+
+## 1. Data and variables
+
+- We load the Georgia county polygons from `GISTools`.  
+- Median income is converted from dollars to thousands of dollars  
+- Predictors are in percentage points.  
+
+```{r setup, message=FALSE, echo=FALSE}
+# Run once in the R console if needed:
+# install.packages(c("sf", "sp", "GWmodel", "ggplot2", "patchwork", "rmarkdown"))
+# For the built-in data fallback: install.packages("GISTools")
+
+library(sf)
+library(GWmodel)
+library(ggplot2)
+
+knitr::opts_chunk$set(echo = TRUE, fig.width = 7, fig.height = 5)
+
+
+counties <- st_read("data/georgia.gpkg", quiet = TRUE)
+
+model_formula <- MedInc ~ PctRural + PctBach + PctEld + PctFB +
+  PctPov + PctBlack
+
+predictors <- attr(terms(model_formula), "term.labels")
+model_vars <- all.vars(model_formula)
+model_terms <- c("Intercept", predictors)
+
+stopifnot(all(model_vars %in% names(counties)), !is.na(st_crs(counties)))
+
+# Use the same complete-case sample for both models.
+keep <- complete.cases(st_drop_geometry(counties)[, model_vars])
+counties <- counties[keep, ]
+counties$MedInc <- counties$MedInc / 1000
+
+# Use projected coordinates for Euclidean distances.
+if (isTRUE(st_is_longlat(counties))) {
+  counties <- st_transform(counties, 5070)
+}
+counties_sp <- as(counties, "Spatial")
+
+map_theme <- theme_void() +
+  theme(legend.position = "bottom")
+counties
+```
+
+### Dependent variable
+
+Each polygon represents one county. The map shows county median income.
+
+```{r outcome-map}
+ggplot(counties) +
+  geom_sf(aes(fill = MedInc), colour = "grey65", linewidth = 0.15) +
+  scale_fill_viridis_c(name = "Median income (USD thousands)") +
+  labs(title = "Median income by county") +
+  map_theme
+```
+
+### Model variables
+
+```{r variable-table, echo=FALSE}
+variable_labels <- c(
+  MedInc   = "Median income (USD thousands)",
+  PctRural = "Population classified as rural (%)",
+  PctBach  = "Population with a bachelor's degree (%)",
+  PctEld   = "Population aged 65 or older (%)",
+  PctFB    = "Foreign-born population (%)",
+  PctPov   = "Population below the poverty line (%)",
+  PctBlack = "Population identified as Black (%)")
+
+knitr::kable(
+  data.frame(
+    Variable = model_vars,
+    Role = c("Outcome", rep("Predictor", length(predictors))),
+    Description = unname(variable_labels[model_vars])))
+```
+
+## 2. Standard GWR versus MGWR
+
+Both models use an **adaptive bi-square kernel** and AIC-based bandwidth selection.  
+- For standard GWR, the selected neighbor count is shared across coefficients, but the corresponding distance can differ by county.
+
+```{r gwr-fit, results='hide'}
+gwr_bw <- bw.gwr(
+  model_formula, data = counties_sp,
+  approach = "AIC", kernel = "bisquare", adaptive = TRUE)
+
+gwr_fit <- gwr.basic(
+  model_formula, data = counties_sp,
+  bw = gwr_bw, kernel = "bisquare", adaptive = TRUE)
+```
+
+MGWR starts from the common GWR bandwidth, then uses **backfitting** to update each coefficient and select its own bandwidth while holding the other coefficient surfaces fixed at their current estimates.  
+- `approach = "AIC"` selects bandwidths by AICc;  
+- `criterion = "CVR"` controls when backfitting stops, not how bandwidths are selected.
+
+```{r mgwr-fit, results='hide'}
+mgwr_fit <- gwr.multiscale(
+  model_formula, data = counties_sp,
+  kernel = "bisquare", adaptive = TRUE,
+  approach = "AIC", criterion = "CVR",
+  bws0 = rep(gwr_bw, length(model_terms)),
+  predictor.centered = rep(TRUE, length(predictors)),
+  max.iterations = 1000,
+  hatmatrix = TRUE, verbose = FALSE)
+```
+
+### Bandwidths and model fit
+
+A smaller neighbor count means the coefficient is estimated using a more local neighborhood. A count close to the sample size indicates a broad spatial scale, not a formally constant coefficient.
+
+```{r comparison-tables}
+mgwr_bw <- setNames(mgwr_fit$GW.arguments$bws, model_terms)
+
+knitr::kable(
+  data.frame(
+    Term = model_terms,
+    GWR = rep(gwr_bw, length(model_terms)),
+    MGWR = unname(mgwr_bw)),
+  caption = "Adaptive bandwidths (neighbour counts)")
+
+knitr::kable(
+  data.frame(
+    Model = c("GWR", "MGWR"),
+    AICc = c(gwr_fit$GW.diagnostic$AICc, mgwr_fit$GW.diagnostic$AICc),
+    R_squared = c(gwr_fit$GW.diagnostic$R2.val,
+                  mgwr_fit$GW.diagnostic$R2.val)),
+  digits = 3,
+  caption = "Model fit on the same counties. Lower AIC is preferred.")
+```
+
+
+## 3. Side-by-side coefficient maps
+
+For each predictor, the two panels use the **same colour scale centred at zero**.  
+- All coefficient estimates are shown.  
+- Black outlines indicate counties where the local coefficient differs from zero at the approximate pointwise 5% level.  
+- The p-values are based on the normal approximation. 
+
+```{r local-comparisons, fig.width=10, fig.height=4.8, out.width="100%"}
+gwr_sf <- st_as_sf(gwr_fit$SDF)
+mgwr_sf <- st_as_sf(mgwr_fit$SDF)
+
+make_local_data <- function(model_sf, term) {
+  tv_col <- paste0(term, "_TV")
+  stopifnot(all(c(term, tv_col) %in% names(model_sf)))
+
+  model_sf$estimate <- model_sf[[term]]
+  model_sf$p_value <- 2 * pnorm(-abs(model_sf[[tv_col]]))
+  model_sf
+}
+
+coefficient_map <- function(d, title, bw, fill_limits) {
+  significant <- d[which(d$p_value < 0.05), ]
+
+  ggplot(d) +
+    geom_sf(aes(fill = estimate), colour = "grey75", linewidth = 0.15) +
+    geom_sf(
+      data = significant, fill = NA, colour = "black", linewidth = 0.45) +
+    scale_fill_gradient2(
+      name = "Local coefficient",
+      low = "#2166AC", mid = "white", high = "#B2182B",
+      midpoint = 0, limits = fill_limits) +
+    labs(title = title, subtitle = paste(bw, "neighbours")) +
+    map_theme
+}
+
+# Start with PctBlack, the predictor compared in the practical.
+plot_order <- c("PctBlack", setdiff(predictors, "PctBlack"))
+
+for (v in plot_order) {
+  g <- make_local_data(gwr_sf, v)
+  m <- make_local_data(mgwr_sf, v)
+
+  values <- c(g$estimate, m$estimate)
+  lim <- max(c(0, abs(values[is.finite(values)])))
+  if (lim == 0) lim <- 1
+  fill_limits <- c(-lim, lim)
+
+  p_gwr <- coefficient_map(g, "Standard GWR", gwr_bw, fill_limits)
+  p_mgwr <- coefficient_map(m, "Multiscale GWR", mgwr_bw[[v]], fill_limits)
+
+  comparison <- patchwork::wrap_plots(
+    p_gwr, p_mgwr, ncol = 2, guides = "collect") + 
+    patchwork::plot_annotation(
+    title = paste0(variable_labels[[v]], " (", v, ")"),
+    caption = "Black outlines: approximate two-sided pointwise p < 0.05 (unadjusted).")
+
+  print(comparison & theme(legend.position = "bottom"))
+  print("Next regressor:")
+}
+```
+
+
+## 4. Side-by-side residual comparison
+
+The residual maps show where each model over- or under-predicts median
+income.
+
+- **Positive residual:** observed median income is higher than predicted  
+- **Negative residual:** observed median income is lower than predicted  
+- Both maps use the **same colour scale**, so the magnitude
+  and spatial pattern of residuals can be compared directly  
+- The maps show county-level associations, not causal effects or relationships for individuals  
+
+```{r residual-comparison, fig.width=10, fig.height=5, out.width="100%"}
+gwr_sf$resid_plot  <- gwr_sf$residual
+mgwr_sf$resid_plot <- mgwr_sf$residual
+summary(gwr_sf$resid_plot)
+var(gwr_sf$resid_plot)
+summary(mgwr_sf$resid_plot)
+var(mgwr_sf$resid_plot)
+res_limits <- c(-9, 21)
+
+# Residual map function
+residual_map <- function(d, title) {
+
+  ggplot(d) +
+    geom_sf(
+      aes(fill = resid_plot),
+      colour = "grey75",
+      linewidth = 0.15
+    ) +
+    scale_fill_gradient2(
+      name = "Residual",
+      low = "#2166AC",
+      mid = "white",
+      high = "#B2182B",
+      midpoint = 0,
+      limits = res_limits
+    ) +
+    labs(title = title) +
+    map_theme
+}
+
+p_res_gwr <- residual_map(
+  gwr_sf,
+  "Standard GWR"
+)
+
+p_res_mgwr <- residual_map(
+  mgwr_sf,
+  "Multiscale GWR"
+)
+
+patchwork::wrap_plots(
+  p_res_gwr,
+  p_res_mgwr,
+  ncol = 2,
+  guides = "collect"
+) +
+  patchwork::plot_annotation(
+    title = "Residuals: GWR versus MGWR",
+    subtitle = "Observed minus fitted median income"
+  ) &
+  theme(legend.position = "bottom")
+```
+

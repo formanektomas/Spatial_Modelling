@@ -1,0 +1,300 @@
+---
+title: "Geographically Weighted Regression: Philadelphia"
+output:
+  html_document:
+    toc: true
+---
+
+This example models `usarea`, the number of major building-code violations per square mile in each Philadelphia census tract during 2015–2017. Examples of building-code violations include blocked fire exits, unsafe stairs, and construction without a required permit.
+
+Adapted from the [GWR tutorial](https://crd230.github.io/gwr.html#kernel_density_function_and_bandwidth_h).
+
+## 1. Data and variables
+
+Keep the GeoPackage in the `data` folder next to this Rmd file. Use the `sf` object for mapping and its `Spatial` counterpart for GWR estimation.
+
+```{r setup, message=FALSE}
+# Run once in the R console if needed:
+# install.packages(c("sf", "sp", "spgwr", "ggplot2", "patchwork", "rmarkdown"))
+
+knitr::opts_chunk$set(echo = TRUE, fig.width = 7, fig.height = 5)
+
+library(sf)
+library(sp)
+library(spgwr)
+library(ggplot2)
+
+philly_sf <- st_read("data/philadelphia.gpkg", quiet = TRUE)
+philly <- as(philly_sf, "Spatial")
+
+gwr_formula <- usarea ~ lmhhinc + lpop + pnhblk + punemp + pvac +
+  ph70 + lmhval + phnew + phisp
+
+regressors <- attr(terms(gwr_formula), "term.labels")
+
+tract_map <- function(data, variable, title) {
+  ggplot(data) +
+    geom_sf(aes(fill = .data[[variable]]),
+            colour = "grey35", linewidth = 0.12) +
+    labs(title = title) +
+    theme_void() +
+    theme(legend.position = "bottom")
+}
+str(philly_sf)
+```
+
+### Dependent variable
+
+The map shows the density of recorded violations, not the total number of violations in each tract.
+
+```{r outcome-map}
+tract_map(philly_sf, "usarea", "Major building-code violations") +
+  scale_fill_viridis_c(name = "Violations per sq. mile")
+```
+
+### Model variables
+
+The predictors are mapped and estimated on the scale stored in the GeoPackage. The three logged predictors are not back-transformed.
+
+```{r variable-table, echo=FALSE}
+variable_labels <- c(
+  usarea  = "Major building-code violations per square mile, 2015–2017",
+  lmhhinc = "Log median household income",
+  lpop    = "Log total population",
+  pnhblk  = "Share of residents who are non-Hispanic Black",
+  punemp  = "Share of the civilian labour force that is unemployed",
+  pvac    = "Share of housing units that are vacant",
+  ph70    = "Share of housing units built before 1970",
+  lmhval  = "Log median housing value",
+  phnew   = "Share of housing units built in 2014 or later",
+  phisp   = "Share of residents who are Hispanic"
+)
+
+model_vars <- c("usarea", regressors)
+
+knitr::kable(
+  data.frame(
+    Variable = model_vars,
+    Role = c("Dependent variable", rep("Regressor", length(regressors))),
+    Description = unname(variable_labels[model_vars])
+  ),
+  row.names = FALSE
+)
+```
+
+## 2. Global OLS
+
+The global model estimates one coefficient per predictor for the entire city.
+
+```{r ols}
+fit.ols <- lm(gwr_formula, data = st_drop_geometry(philly_sf))
+summary(fit.ols)
+```
+
+## 3. GWR estimation
+
+### Fixed bandwidth, Gaussian kernel
+
+Leave-one-out cross-validation (LOOCV) selects a common distance bandwidth. Gaussian weights decrease with distance without a hard cutoff.
+
+```{r gwr-fixed-gaussian}
+gwr.b1 <- gwr.sel(
+  gwr_formula, data = philly,
+  method = "cv", gweight = gwr.Gauss, verbose = FALSE)
+gwr.b1
+# Alt: gweight = gwr.bisquare(), adapt = TRUE, (defaults to FALSE)
+
+gwr.fit1 <- gwr(
+  gwr_formula, data = philly,
+  bandwidth = gwr.b1, gweight = gwr.Gauss,
+  se.fit = TRUE, hatmatrix = TRUE)
+gwr.fit1
+```
+
+### Fixed bandwidth, bi-square kernel
+
+LOOCV selects a common distance bandwidth for the bi-square kernel. Observations at or beyond this distance receive zero weight.
+
+```{r gwr-fixed-bisquare, warning=FALSE}
+gwr.b2 <- gwr.sel(
+  gwr_formula, data = philly,
+  method = "cv", gweight = gwr.bisquare, verbose = FALSE)
+gwr.b2
+
+gwr.fit2 <- gwr(
+  gwr_formula, data = philly,
+  bandwidth = gwr.b2, gweight = gwr.bisquare,
+  se.fit = TRUE, hatmatrix = TRUE
+)
+gwr.fit2
+```
+
+### Adaptive bandwidth, Gaussian kernel
+
+LOOCV selects a common neighbour fraction. The corresponding distance bandwidth varies across tracts and does not impose a hard cutoff on Gaussian weights.
+
+```{r gwr-adaptive-gaussian}
+gwr.b3 <- gwr.sel(
+  gwr_formula, data = philly,
+  method = "cv", gweight = gwr.Gauss,
+  adapt = TRUE, verbose = FALSE)
+gwr.b3
+
+gwr.fit3 <- gwr(
+  gwr_formula, data = philly,
+  adapt = gwr.b3, gweight = gwr.Gauss,
+  se.fit = TRUE, hatmatrix = TRUE)
+gwr.fit3
+```
+
+## 4. Local results: adaptive Gaussian GWR
+
+### Local $R^2$
+
+Local $R^2$ summarizes in-sample fit around each tract using the corresponding kernel weights.  
+It is not a measure of out-of-sample predictive accuracy.
+
+```{r local-r-squared}
+local_results <- gwr.fit3$SDF@data
+
+# Match GWR results to the polygon IDs used in estimation.
+tract_order <- match(rownames(philly@data), rownames(local_results))
+stopifnot(
+  length(tract_order) == nrow(philly_sf),
+  !anyNA(tract_order),
+  !anyDuplicated(tract_order)
+)
+local_results <- local_results[tract_order, , drop = FALSE]
+
+philly_sf$local_r2 <- local_results$localR2
+
+tract_map(philly_sf, "local_r2", "Local model fit") +
+  scale_fill_viridis_c(name = expression("Local " * R^2))
+```
+
+### Observed regressors and local coefficients
+
+For each regressor, the left map shows observed values, center map shows estimated local coefficients and right map shows p-values. Coefficient colors are centered at zero. Each triplet has its own scales, so compare colors within a map rather than across regressors.
+
+
+```{r local-results, fig.width=13, fig.height=4.8, out.width="100%"}
+dfree <- gwr.fit3$results$edf
+p_breaks <- c(0, 0.01, 0.05, 0.10, 1)
+p_labels <- c("[0, 0.01]", "(0.01, 0.05]", "(0.05, 0.10]", "(0.10, 1]")
+p_colours <- setNames(
+  c("#99000D", "#EF3B2C", "#FC9272", "#FEE5D9"),
+  p_labels
+)
+
+for (v in regressors) {
+  map_data <- philly_sf
+  map_data$local_coef <- local_results[[v]]
+  local_se <- local_results[[paste0(v, "_se_EDF")]]
+
+  local_t <- map_data$local_coef / local_se
+  local_p <- 2 * pt(-abs(local_t), df = dfree)
+  map_data$local_p_group <- cut(
+    local_p, breaks = p_breaks, labels = p_labels, include.lowest = TRUE
+  )
+
+  observed_map <- tract_map(map_data, v, "Observed values") +
+    scale_fill_viridis_c(name = v)
+
+  coefficient_map <- tract_map(map_data, "local_coef", "Local coefficient") +
+    scale_fill_gradient2(
+      name = "Estimate",
+      low = "#2166AC", mid = "white", high = "#B2182B",
+      midpoint = 0
+    )
+
+  pvalue_map <- tract_map(map_data, "local_p_group", "Pointwise p-value") +
+    scale_fill_manual(
+      name = NULL, values = p_colours, drop = FALSE,
+      na.value = "grey80", na.translate = FALSE,
+      guide = guide_legend(nrow = 2)
+    )
+
+  print(
+    patchwork::wrap_plots(observed_map, coefficient_map, pvalue_map, ncol = 3) +
+      patchwork::plot_annotation(
+        title = paste0(variable_labels[[v]], " (", v, ")"),
+        caption = "Approximate two-sided p-values for a zero local coefficient; unadjusted for multiple testing."
+      )
+  )
+  print("Next regressor: ")
+}
+```
+
+### Adaptive bandwidth
+
+The map shows where the Gaussian kernel uses a wider or narrower distance scale.
+
+```{r adaptive-bandwidth-map}
+philly_sf$bwadapt <- gwr.fit3$bandwidth
+
+bw_unit <- if (isTRUE(st_is_longlat(philly_sf))) {
+  "km"
+} else {
+  st_crs(philly_sf)$units_gdal
+}
+
+bw_label <- if (length(bw_unit) == 1L && !is.na(bw_unit) &&
+                nzchar(bw_unit)) {
+  paste0("Bandwidth (", bw_unit, ")")
+} else {
+  "Bandwidth (CRS units)"
+}
+
+tract_map(philly_sf, "bwadapt", "Adaptive Gaussian bandwidth") +
+  scale_fill_viridis_c(name = bw_label)
+```
+
+
+
+## 5. Multicollinearity
+
+The table and scatterplots show whether coefficient estimates tend to vary together across tracts. 
+(They are not direct tests of local predictor collinearity.)
+
+```{r coefficient-correlations, fig.width=9, fig.height=9}
+coef_names <- make.names(names(coef(fit.ols)))
+local_coef <- local_results[, coef_names, drop = FALSE]
+
+round(cor(local_coef, use = "complete.obs"), 2)
+pairs(local_coef, pch = ".")
+```
+
+## 6. Model fit and tests
+
+### Information criteria
+
+The GWR criteria use different formulas. Report them separately rather than treating them as interchangeable.
+
+```{r information-criteria}
+c(
+  OLS_AIC = AIC(fit.ols),
+  GWR_AICh = gwr.fit3$results$AICh,
+  GWR_AICc = gwr.fit3$results$AICc,
+  GWR_AICb = gwr.fit3$results$AICb
+)
+```
+
+### Overall fit and spatial variation in coefficients
+
+The first four tests share the same **null hypothesis**: the coefficients are spatially constant, so a global model is adequate relative to GWR. They differ in how they measure improved fit.
+
+| Test | What it compares | Null hypothesis |
+|:---|:---|:---|
+| `BFC02.gwr.test` | OLS and GWR residual sums of squares in an ANOVA-style comparison | All coefficients are spatially constant. |
+| `BFC99.gwr.test` | The reduction in residual sum of squares relative to GWR residual variation | All coefficients are spatially constant. |
+| `LMZ.F1GWR.test` | GWR and OLS residual mean squares | All coefficients are spatially constant. |
+| `LMZ.F2GWR.test` | The reduction in residual sum of squares relative to OLS residual variation | All coefficients are spatially constant. |
+| `LMZ.F3GWR.test` | Spatial variation in each coefficient, including the intercept | The coefficient being tested is spatially constant, not necessarily zero. |
+
+```{r gwr-tests}
+BFC02.gwr.test(gwr.fit3)
+BFC99.gwr.test(gwr.fit3)
+LMZ.F1GWR.test(gwr.fit3)
+LMZ.F2GWR.test(gwr.fit3)
+LMZ.F3GWR.test(gwr.fit3)
+```

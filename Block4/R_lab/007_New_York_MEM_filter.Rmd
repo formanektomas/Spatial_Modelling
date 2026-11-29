@@ -1,0 +1,148 @@
+---
+title: "Moran eigenvector filtering: New York"
+output:
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, fig.width = 8, fig.height = 5)
+library(sf)
+library(spdep)
+library(spatialreg)
+library(ggplot2)
+```
+
+## Task
+
+> Address positive spatial autocorrelation in a baseline model of leukemia incidence.
+> Use `SpatialFiltering()` to select eigenvectors. 
+> M one selected eigenvector and the combined fitted filter.
+
+## Data and spatial weights
+
+The data cover 281 census tracts in an eight-county area of upstate New York. 
+
+- `Z` is the standardized incidence outcome,  
+- the exposure measure (`PEXPOSURE`),  
+- the share aged 65 or older (`PCTAGE65P`),  
+- and the home-ownership share (`PCTOWNHOME`). 
+
+
+```{r data, echo = FALSE}
+path <- system.file("shapes/NY8_utm18.gpkg", package = "spData", mustWork = FALSE)
+if (!nzchar(path)) {
+  path <- system.file("shapes/NY8_bna_utm18.gpkg", package = "spData", mustWork = TRUE)
+}
+ny <- st_read(path, quiet = TRUE)
+if (is.na(st_crs(ny))) st_crs(ny) <- 32618
+nb <- read.gal(system.file("weights/NY_nb.gal", package = "spData", mustWork = TRUE),
+               override.id = TRUE)
+stopifnot(length(nb) == nrow(ny))
+lw <- nb2listw(nb, style = "W")
+d <- st_drop_geometry(ny)
+
+signed_map <- function(var, title, legend, lim = NULL) {
+  ggplot(ny) +
+    geom_sf(aes(fill = .data[[var]]), color = "grey65", linewidth = 0.1) +
+    scale_fill_gradient2(midpoint = 0, limits = lim) +
+    labs(title = title, fill = legend) +
+    theme_minimal()
+}
+ny
+signed_map("Z", "Standardized leukemia incidence", "Z")
+```
+
+
+## Residual diagnostics of the baseline OLS-estimated model
+
+
+$$
+\pmb{y} = \pmb{X \beta} + \pmb{\varepsilon}
+$$
+
+Null: the baseline regression errors are spatially uncorrelated under the test assumptions. Alternative: positive spatial autocorrelation under the supplied weights. `lm.morantest()` uses the regression-residual reference distribution.
+
+```{r baseline}
+f <- Z ~ PEXPOSURE + PCTAGE65P + PCTOWNHOME
+m0 <- lm(f, data = d, na.action = na.fail)
+summary(m0)
+ny$residual_baseline <- residuals(m0)
+signed_map("residual_baseline", "Baseline residuals", "Z units")
+
+t0 <- spdep::lm.morantest(m0, lw, alternative = "greater")
+t0
+```
+
+
+
+## Select eigenvectors and reconstruct the filter
+
+In the default error representation, candidate patterns are constructed after projecting out the baseline design matrix. Selection then uses residual Moran's I. `fitted()` on the filter object returns selected eigenvectors.
+
+$$
+\pmb{y} = \pmb{X \beta} + \pmb{M \gamma} + \pmb{\varepsilon}
+$$
+
+
+```{r fit}
+selection <- SpatialFiltering(f, data = d, nb = nb, style = "B", verbose = TRUE)
+E <- as.matrix(fitted(selection))
+stopifnot(nrow(E) == nrow(d), ncol(E) > 0L)
+ncol(E)
+
+m1 <- lm(update(f, . ~ . + E), data = d, na.action = na.fail)
+summary(m1)
+
+term_E <- match("E", attr(terms(m1), "term.labels"))
+is_E <- attr(model.matrix(m1), "assign") == term_E
+# the whole MEM spatial filter
+ny$spatial_filter <- drop(E %*% coef(m1)[is_E])
+# just the first element of the MEM spatial filter
+ny$first_EV <- as.numeric(scale(E[, 1]))
+ny$residual_baseline <- residuals(m0)
+ny$residual_filtered <- residuals(m1)
+```
+
+---  
+
+An eigenvector is a basis pattern. Its sign can be reversed if its coefficient is reversed too. 
+
+```{r maps1}
+signed_map("first_EV", "First selected eigenvector", "Standardized score")
+```
+
+---  
+
+The combined filter $\pmb{M \hat \gamma}$ shows how all selected spatial patterns together raise or lower the fitted values relative to the non-spatial component. It does not identify a *specific* omitted exposure.
+
+```{r maps2}
+signed_map("spatial_filter", "Combined fitted spatial filter", "Z units")
+```
+
+
+---
+
+
+## Compare residuals before and after spatial filtering
+
+```{r maps3}
+a <- max(abs(c(ny$residual_baseline, ny$residual_filtered)))
+signed_map("residual_baseline", "Baseline residuals", "Z units", c(-a, a))
+signed_map("residual_filtered", "Filtered residuals", "Z units", c(-a, a))
+```
+
+
+---
+
+
+## Check spatial dependence in residuals: before and after filtering
+
+```{r residual-check}
+spdep::lm.morantest(m0, lw, alternative = "greater")
+spdep::lm.morantest(m1, lw, alternative = "greater")
+```
+
+Moran's I evidence suggests that the filter absorbed spatial structure. At the same time, the post-filter statistic is not an independent test: residual Moran's I was used to select the eigenvectors.
+
+Source: the `spatialreg` vignette, Moran Eigenvectors.
