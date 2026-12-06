@@ -1,0 +1,877 @@
+---
+title: "Spatial Panel Data Models: US State Production"
+subtitle: "Fixed effects, spatial dependence, SAR, SEM and SAC models"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE
+)
+
+library(plm)
+library(splm)
+library(spdep)
+library(dplyr)
+```
+
+# Description and motivation
+
+This exercise studies regional production across the 48 contiguous US states.
+
+The main empirical question is whether public capital is associated with higher state output after controlling for private capital, employment, unemployment, state-specific effects and common time effects.
+
+We also investigate whether economic outcomes exhibit spatial dependence across neighboring states.
+
+The analysis distinguishes two conceptually different forms of spatial dependence:
+
+1. **Spatial lag dependence:** output in one state is related to output in neighboring states.
+2. **Spatial error dependence:** omitted or unobserved determinants of output are spatially correlated.
+
+The combination of these two processes gives the **SAC (SARAR) model**.
+
+The dataset contains annual observations for 48 contiguous US states over 1970--1986, giving a balanced panel of 816 observations.
+
+---
+
+# 1. Prepare data and spatial weights
+
+Both the production data and the spatial weights are available directly from R packages.
+
+The `Produc` dataset contains:
+
+- `gsp`: gross state product,
+- `pcap`: public capital stock,
+- `pc`: private capital stock,
+- `emp`: employment in non-agricultural payrolls,
+- `unemp`: state unemployment rate.
+
+The `usaww` object contains a row-standardized queen-contiguity spatial weights matrix for the 48 contiguous states.
+
+```{r data}
+# Load data
+data("Produc", package = "plm")
+
+# Spatial weights matrix of the 48 continental US States based on the queen contiguity criterium.
+# .. Arizona and Colorado are considered neighbors
+data("usaww", package = "splm")
+
+# Convert data into a panel-data object
+Produc <- pdata.frame(Produc,index = c("state", "year"))
+
+# Convert the spatial weights matrix into a listw object
+listw <- mat2listw(usaww,style = "W")
+
+# Inspect panel structure
+pdim(Produc)
+
+# Inspect data
+head(Produc)
+
+# Inspect spatial weights
+summary(listw)
+```
+
+The panel consists of:
+
+```text
+N = 48 states
+T = 17 years
+N x T = 816 observations
+```
+
+The same spatial weights matrix \(W\) is used in every year.
+
+---
+
+# 2. Production-function specification
+
+We consider the following production relationship:
+
+\[
+\log(GSP_{it}) =
+\beta_1 \log(PCAP_{it}) +
+\beta_2 \log(PC_{it}) +
+\beta_3 \log(EMP_{it}) +
+\beta_4 UNEMP_{it} +
+\alpha_i +
+\tau_t +
+\varepsilon_{it}.
+\]
+
+where:
+
+- \(\alpha_i\) are state fixed effects,
+- \(\tau_t\) are year fixed effects.
+
+The logarithmic coefficients can be interpreted approximately as elasticities.
+
+For example, \(\beta_1\) describes the percentage change in gross state product associated with a 1% change in public capital, conditional on the other variables and fixed effects.
+
+Define the model once:
+
+```{r formula}
+form <- log(gsp) ~ log(pcap) + log(pc) + log(emp) + unemp
+```
+
+---
+
+# 3. Non-spatial benchmark: two-way fixed effects
+
+We first estimate a standard panel fixed-effects model without spatial dependence.
+
+```{r fe}
+model_FE <- plm(form,data = Produc,model = "within",effect = "twoways")
+
+summary(model_FE)
+```
+
+The two-way fixed-effects specification controls for:
+
+- persistent differences between states,
+- shocks common to all states in a given year.
+
+State fixed effects can capture time-invariant characteristics such as geography, historical economic structure or persistent institutional differences.
+
+Year effects can capture common macroeconomic shocks such as national recessions and expansions.
+
+## Interpretation
+
+Pay particular attention to:
+
+```text
+log(pcap)
+log(pc)
+log(emp)
+unemp
+```
+
+A negative coefficient of `log(pcap)` indicates that increases in public capital within a state are associated with decrease in state output, conditional on the remaining regressors and fixed effects. At the same time, the estimate is not statistically significant.
+
+However, this model assumes that observations are spatially independent after controlling for the included variables and fixed effects.
+
+We examine this assumption next.
+
+---
+
+# 4. Tests for spatial dependence
+
+Spatial dependence can occur through either:
+
+- the dependent variable,
+- the disturbance process.
+
+The `splm::slmtest()` function provides LM-type tests for both alternatives.
+
+## Spatial lag test
+
+The null hypothesis is:
+
+\[
+H_0:\lambda = 0
+\]
+
+against:
+
+\[
+H_1:\lambda \neq 0.
+\]
+
+Under \(H_0\), there is no endogenous spatial dependence in state output.
+
+```{r lm-lag}
+slmtest(model_FE,listw = listw,test = "lml")
+```
+
+A small p-value suggests rejection of the null hypothesis and evidence in favor of spatial lag dependence.
+
+---
+
+## Spatial error test
+
+The null hypothesis is:
+
+\[
+H_0:\rho = 0
+\]
+
+against:
+
+\[
+H_1:\rho \neq 0.
+\]
+
+```{r lm-error}
+slmtest(model_FE,listw = listw,test = "lme")
+```
+
+A small p-value suggests that the disturbances exhibit spatial dependence.
+
+This may arise because geographically clustered determinants of productivity are omitted from the regression.
+
+---
+
+# 5. Robust spatial dependence tests
+
+The ordinary lag and error LM tests can both reject when only one spatial process is actually present.
+
+The robust versions attempt to distinguish the two alternatives.
+
+## Robust LM lag test
+
+```{r robust-lag}
+slmtest(model_FE,listw = listw,test = "rlml")
+```
+
+The null hypothesis remains:
+
+\[
+H_0:\lambda =0,
+\]
+
+but the test allows for possible spatial-error dependence.
+
+---
+
+## Robust LM error test
+
+```{r robust-error}
+slmtest(model_FE,listw = listw,test = "rlme")
+```
+
+The null hypothesis is:
+
+\[
+H_0:\rho = 0,
+\]
+
+allowing for possible spatial-lag dependence.
+
+## Interpreting the tests together
+
+A useful simplified decision table is:
+
+| Robust lag | Robust error | Possible interpretation |
+|---|---|---|
+| not significant | not significant | FE model may be sufficient |
+| significant | not significant | SAR-type dependence |
+| not significant | significant | SEM-type dependence |
+| significant | significant | consider SAC model |
+
+These tests should guide model specification rather than mechanically determine it.
+
+Economic theory and the interpretation of the spatial process remain important.
+
+---
+
+# 6. Spatial autoregressive model: SAR
+
+The spatial lag model is:
+
+\[
+y_{it}
+=
+\lambda Wy_{t}
++
+X_{it}\beta
++
+\alpha_i
++
+\tau_t
++
+\varepsilon_{it}.
+\]
+
+Here, the term $Wy_{t}$ represents a weighted average of output in neighboring states at time $t$, with the parameter $\lambda$ measuring endogenous spatial dependence.
+
+Estimate:
+
+```{r sar}
+model_SAR <- spml(
+  form,
+  data = Produc,
+  listw = listw,
+  model = "within",
+  effect = "twoways",
+  lag = TRUE,
+  spatial.error = "none")
+
+summary(model_SAR)
+```
+
+## Interpretation
+
+A positive spatial lag parameter indicates that high output in neighboring states is associated with higher output in a given state.
+
+Possible mechanisms include:
+
+- interstate trade,
+- commuting and labor-market linkages,
+- shared infrastructure,
+- knowledge diffusion,
+- supply-chain linkages.
+
+Importantly, the spatial lag creates feedback across the entire spatial system.
+
+Consequently, the estimated \(\beta\) coefficients are **not themselves the complete marginal effects**.
+
+We return to this issue when calculating impacts.
+
+---
+
+# 7. Spatial error model: SEM
+
+The spatial-error model is:
+
+\[
+y_{it}
+=
+X_{it}\beta
++
+\alpha_i
++
+\tau_t
++
+u_{it},
+\]
+
+where
+
+\[
+u_{it}
+=
+\rho Wu_{t}
++
+\varepsilon_{it}.
+\]
+
+Estimate:
+
+```{r sem}
+model_SEM <- spml(
+  form,
+  data = Produc,
+  listw = listw,
+  model = "within",
+  effect = "twoways",
+  lag = FALSE,
+  spatial.error = "b")
+
+summary(model_SEM)
+```
+
+## Interpretation
+
+Here spatial dependence is attributed to unobserved determinants of productivity rather than direct interaction between state output levels.
+
+A positive spatial-error parameter may indicate spatial clustering in omitted factors such as:
+
+- infrastructure quality,
+- regional business conditions,
+- natural-resource endowments,
+- industrial structure,
+- transport accessibility,
+- geographically clustered economic shocks.
+
+The SEM does not generate indirect covariate effects through an endogenous spatial multiplier.
+
+---
+
+# 8. SAC / SARAR model
+
+The SAC model combines the two spatial processes.
+
+\[
+y_{it}
+=
+\lambda Wy_{t}
++
+X_{it}\beta
++
+\alpha_i
++
+\tau_t
++
+u_{it},
+\]
+
+with
+
+\[
+u_{it}
+=
+\rho Wu_{t}
++
+\varepsilon_{it}.
+\]
+
+Estimate:
+
+```{r sac}
+model_SAC <- spml(
+  form,
+  data = Produc,
+  listw = listw,
+  listw2 = listw,
+  model = "within",
+  effect = "twoways",
+  lag = TRUE,
+  spatial.error = "b")
+
+summary(model_SAC)
+```
+
+We use the same weight matrix for both processes:
+
+\[
+W_1 = W_2 = W.
+\]
+
+The SAC model distinguishes:
+
+- outcome interaction across neighboring states,
+- spatially correlated unobserved shocks.
+
+---
+
+# 9. Compare regression coefficients
+
+First compare the estimated non-spatial slope coefficients.
+
+```{r coefficient-table}
+coef_FE <- coef(model_FE)
+
+coef_comparison <- cbind(
+  FE = coef_FE,
+  SAR = coef(model_SAR)[names(coef_FE)],
+  SEM = coef(model_SEM)[names(coef_FE)],
+  SAC = coef(model_SAC)[names(coef_FE)])
+
+round(coef_comparison, 3)
+```
+
+## Questions for interpretation
+
+Consider:
+
+1. Does the estimated public-capital coefficient change substantially after allowing for spatial dependence?
+2. Are SAR and SEM estimates materially different?
+3. Does introducing both spatial processes in SAC substantially change the slope coefficients?
+4. Are coefficient signs stable across specifications?
+
+Large changes between models suggest that the assumed spatial process matters for substantive conclusions.
+
+---
+
+# 10. Compare model fit
+
+
+```{r loglik}
+models <- list(SAR = model_SAR, SER = model_SEM, SAC = model_SAC)
+
+# Use the same outcome weights and unit order as in your spml() calls.
+W <- spdep::listw2mat(listw)
+N <- nrow(W)
+
+ref <- models$SAR$model
+
+pseudo_r2 <- vapply(names(models), function(model_name) {
+  m <- models[[model_name]]
+  y <- as.numeric(m$model[[1L]])
+  xb_fe <- as.numeric(m$fitted.values)
+
+  stopifnot(
+    identical(rownames(m$model), rownames(ref)),
+    identical(y, as.numeric(ref[[1L]])),
+    length(y) == length(xb_fe),
+    length(y) %% N == 0L,
+    all(is.finite(y)),
+    all(is.finite(xb_fe))
+  )
+
+  if (model_name == "SER") {
+    y_hat <- xb_fe
+  } else {
+    # splm calls the outcome-lag coefficient "lambda" in FE models.
+    rho_y <- unname(m$spat.coef["lambda"])
+    stopifnot(length(rho_y) == 1L, is.finite(rho_y))
+
+    # Each column is one period, with N units in weights-matrix order.
+    y_hat <- as.numeric(
+      solve(diag(N) - rho_y * W, matrix(xb_fe, nrow = N))
+    )
+  }
+
+  stats::cor(y, y_hat)^2
+}, numeric(1))
+
+data.frame(
+  model = names(pseudo_r2),
+  pseudo_R2 = unname(pseudo_r2)
+)
+```
+
+
+
+---
+
+# 11. Spatial impacts
+
+For SAR and SAC models, the reduced-form expectation is:
+
+\[
+E(y_t)
+=
+(I-\lambda W)^{-1}
+X_t\beta.
+\]
+
+Hence, for explanatory variable \(x_k\):
+
+\[
+\frac{\partial E(y_t)}
+{\partial x_{kt}^{\prime}}
+=
+(I-\lambda W)^{-1}\beta_k.
+\]
+
+The spatial multiplier
+
+\[
+(I-\lambda W)^{-1}
+\]
+
+propagates a change in one state throughout the network of neighboring states.
+
+Therefore, regression coefficients in SAR and SAC models should not be interpreted directly as marginal effects.
+
+---
+
+## SAR impacts
+
+```{r impacts-sar}
+set.seed(123)
+# Compatibility fix: the model contains no factor predictors.
+# Current spatialreg::impacts() expects this metadata, while
+# splm::spml() does not store it in the fitted object.
+attr(model_SAR, "have_factor_preds") <- FALSE 
+
+impacts_SAR <- impacts(model_SAR, listw = listw, time = 17)
+
+summary( impacts_SAR, zstats = TRUE, short = TRUE)
+```
+
+---
+
+## SAC impacts
+
+```{r impacts-sac}
+set.seed(123)
+attr(model_SAC, "have_factor_preds") <- FALSE # splm-spatialreg compatibility issue
+
+impacts_SAC <- impacts(model_SAC, listw = listw, time = 17, R = 500)
+
+summary(impacts_SAC, zstats = TRUE, short = TRUE)
+```
+
+---
+
+# 12. Interpretation of impacts
+
+Three effects are reported.
+
+## Direct effect
+
+The direct effect measures the average response in the state where the explanatory variable changes.
+
+For public capital:
+
+> How much does output in a state change when public capital in that state increases?
+
+The direct effect includes feedback that travels through neighboring states and eventually returns to the originating state.
+
+---
+
+## Indirect effect
+
+The indirect effect measures the average spillover transmitted to other states.
+
+For public capital:
+
+> How does an increase in public capital in one state affect output elsewhere in the spatial system?
+
+Possible channels include:
+
+- transport links,
+- interstate trade,
+- commuting,
+- shared regional markets,
+- supply chains,
+- knowledge diffusion.
+
+---
+
+## Total effect
+
+The total impact is:
+
+\[
+\text{Total effect}
+=
+\text{Direct effect}
++
+\text{Indirect effect}.
+\]
+
+It measures the total average response generated throughout the spatial system.
+
+---
+
+# 13. Empirical interpretation of public capital
+
+Focus particularly on:
+
+```text
+log(pcap)
+```
+
+First inspect its ordinary FE estimate:
+
+```{r pcap-fe}
+coef(model_FE)["log(pcap)"]
+```
+
+Then compare the direct, indirect and total effects from the SAR and SAC models.
+
+A useful interpretation structure is:
+
+> The fixed-effects coefficient measures the within-state association between public capital and gross state product after controlling for private capital, employment, unemployment, state fixed effects and year effects.
+
+For the spatial models:
+
+> The direct effect measures the average association between an increase in public capital and output in the investing state, including spatial feedback.
+
+> The indirect effect measures the additional response transmitted to other states through the spatial interaction mechanism.
+
+> The total effect represents the combined within-state and interstate response.
+
+If the indirect effect is statistically significant, the results are consistent with geographically transmitted economic spillovers.
+
+---
+
+# 14. What does the spatial error parameter mean?
+
+The SAC model also estimates spatial dependence in disturbances.
+
+A significant spatial-error parameter means that $u_{it}$ is correlated with disturbances in neighboring states.
+
+This suggests that the model does not capture all geographically structured determinants of productivity.
+
+Possible explanations include:
+
+- omitted regional infrastructure,
+- spatially correlated technology,
+- unobserved industrial clusters,
+- common regional shocks,
+- omitted market-access variables.
+
+Unlike the spatial lag parameter, the spatial-error parameter does **not** generate an additional direct/indirect impact decomposition for the explanatory variables.
+
+---
+
+# 15. Choosing between SAR, SEM and SAC
+
+Model selection should combine:
+
+1. spatial diagnostic tests,
+2. significance and stability of spatial parameters,
+3. log-likelihood and AIC (if available from estimation output),
+4. stability of the estimated slope coefficients,
+5. economic interpretation.
+
+A useful framework is:
+
+| Evidence | Possible model |
+|---|---|
+| lag dependence only | SAR |
+| error dependence only | SEM |
+| both processes supported | SAC |
+| little evidence of either | non-spatial FE |
+
+However, model choice should not be based on a single statistical test.
+
+A statistically significant spatial lag should also have a plausible substantive interpretation.
+
+---
+
+# 16. Policy implications
+
+The public-capital variable makes the example particularly relevant for regional policy.
+
+If public capital has a positive **direct effect**, infrastructure investment may be associated with higher productivity within the investing state.
+
+If the **indirect effect** is also positive, some benefits may cross state borders.
+
+---
+
+# 17. Important limitations
+
+## Causality
+
+The estimated effects are not automatically causal.
+
+Public investment may respond to expected economic growth:
+
+\[
+GSP \rightarrow PCAP
+\]
+
+as well as:
+
+\[
+PCAP \rightarrow GSP.
+\]
+
+Thus, reverse causality may be present.
+
+---
+
+## Endogenous regressors
+
+Private capital and employment may also respond simultaneously to output.
+
+A fixed-effects specification does not solve this form of endogeneity.
+
+Instrumental-variable or GMM approaches may therefore be required for causal interpretation.
+
+```{r ivr_gmm}
+data("Produc", package = "plm")
+data("usaww", package = "splm")
+
+P <- plm::pdata.frame(Produc, index = c("state", "year"))
+
+# Match W to the state order used by the panel.
+states <- toupper(unique(as.character(plm::index(P)[[1L]])))
+i <- match(states, toupper(rownames(usaww)))
+j <- match(states, toupper(colnames(usaww)))
+
+stopifnot(plm::is.pbalanced(P), !anyNA(i), !anyNA(j))
+W <- usaww[i, j, drop = FALSE]
+
+fit_iv <- function(lag_y, spatial_error) {
+  splm::spgm(
+    log(gsp) ~ log(pc) + log(emp) + unemp,
+    data = P,
+    listw = W,
+    model = "within",
+    lag = lag_y,
+    spatial.error = spatial_error,
+    endog = ~ log(pcap),
+    instruments = ~ log(hwy),
+    lag.instruments = FALSE,
+    method = "w2sls"
+  )
+}
+
+gm_SAR <- fit_iv(lag_y = TRUE,  spatial_error = FALSE)
+gm_SER <- fit_iv(lag_y = FALSE, spatial_error = TRUE)
+gm_SAC <- fit_iv(lag_y = TRUE,  spatial_error = TRUE)
+
+summary(gm_SAR)
+summary(gm_SER)
+summary(gm_SAC)
+
+# impacts not yet implemented in {splm}
+
+```
+
+---
+
+## Spatial weights
+
+Results depend on the assumed spatial weights matrix.
+
+Here we define neighboring states using queen contiguity.
+
+Alternative definitions could use:
+
+- rook contiguity,
+- geographic distance,
+- travel time,
+- interstate trade flows,
+- commuting flows.
+
+Sensitivity to alternative definitions of \(W\) should therefore be examined.
+
+---
+
+## Spatial lag interpretation
+
+The spatial-lag parameter describes dependence associated with the specified network.
+
+It does not identify the mechanism responsible for the interaction.
+
+A positive spatial lag could represent:
+
+- trade,
+- labor-market interaction,
+- migration,
+- infrastructure connectivity,
+- industrial linkages,
+- knowledge diffusion.
+
+Additional information is required to distinguish these mechanisms.
+
+---
+
+## Cross-sectional and temporal dependence
+
+Spatial panel models address a particular form of cross-sectional dependence specified through \(W\).
+
+They do not necessarily account for all forms of dependence across states.
+
+For example, national shocks may affect states with different intensities.
+
+Time fixed effects absorb a common national component but not necessarily heterogeneous responses to common shocks.
+
+
+
+
+---
+
+# 18. Main conclusions
+
+The exercise illustrates several general principles of spatial panel econometrics.
+
+1. Standard panel fixed effects can control for persistent regional heterogeneity and common time shocks, but they do not automatically remove spatial dependence.
+
+2. Spatial dependence can arise through different processes. SAR models describe dependence in the outcome, whereas SEM models describe spatial correlation in unobserved shocks.
+
+3. SAC models allow both processes simultaneously but require more parameters and may be harder to identify precisely.
+
+4. In models containing a spatially lagged dependent variable, regression coefficients should not be interpreted directly as marginal effects.
+
+5. Direct, indirect and total impacts provide the economically relevant interpretation of explanatory variables in SAR and SAC models.
+
+6. Positive indirect effects of public capital would be consistent with interstate productivity spillovers and could have implications for coordinated regional infrastructure policy.
+
+7. Statistical evidence of spatial dependence alone does not establish a causal economic mechanism.
+
+---
+
+# References
+
+Millo, G. and Piras, G. (2012). *splm: Spatial Panel Data Models in R*. Journal of Statistical Software, 47(1), 1--38.
+
+Baltagi, B. H. and Pinnoi, N. (1995). Public capital stock and state productivity growth: Further evidence from an error components model. *Empirical Economics*, 20, 351--359.
+
+Munnell, A. H. (1990). Why has productivity growth declined? Productivity and public investment. *New England Economic Review*, 3--22.
+
+---
+
