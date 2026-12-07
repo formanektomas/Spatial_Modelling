@@ -62,7 +62,7 @@ Průběžný test 3, rozdělení bodů: 4 body Blok 2 (grafy) , 6 bodu Blok 3 (g
 
 #### Materiály pro průběžný test č. 4 
 
-- Prezentace, Blok 4   
+- Prezentace, Blok 4, do slidu 71 (bez prostorových panelových modelů)   
 - [Spatial Data Analysis](https://arxiv.org/html/2402.09895v2){:target="_blank"}
 
 --- 
