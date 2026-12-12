@@ -120,6 +120,20 @@ University of Economics, Prague
 
 ### Block 5: Point pattern analysis 
 
++ Spatial point process  
++ Spatial point pattern, marked spatial point pattern  
++ First and second order properties of a spatial point process
++ Tests and estimates based on spatial point processes  
+
+
+#### Materials for Block 5  
+
+
+
+#### Readings for Block 5 
+
++ [Spatial Point Pattern Analysis and Its Application in Geographical Epidemiology](https://www.jstor.org/stable/622936)
+
 --- 
 
 ### Block 6: Case studies and applications  
