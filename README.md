@@ -128,11 +128,15 @@ University of Economics, Prague
 
 #### Materials for Block 5  
 
+Block 5 is a work in progress
+
++ [Download presentation slides for Block 5](https://github.com/formanektomas/Spatial_Modelling/raw/main/Block5/Block5.pdf)  
 
 
 #### Readings for Block 5 
 
-+ [Spatial Point Pattern Analysis and Its Application in Geographical Epidemiology](https://www.jstor.org/stable/622936)
++ [Moraga: Spatial Statistics for Data Science, chapters 17 - 23](https://www.paulamoraga.com/book-spatial/){:target="_blank"}   
++ [Spatial Point Pattern Analysis and Its Application in Geographical Epidemiology](https://www.jstor.org/stable/622936)   
 
 --- 
 
