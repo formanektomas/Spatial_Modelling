@@ -65,7 +65,25 @@ Průběžný test 3, rozdělení bodů: 4 body Blok 2 (grafy) , 6 bodu Blok 3 (g
 - Prezentace, Blok 4, do slidu 71 (bez prostorových panelových modelů)   
 - [Spatial Data Analysis](https://arxiv.org/html/2402.09895v2){:target="_blank"}
 
+
+#### Materiály pro závěrečný test
+
+- Stejné jako materiály pro průběžné testy
+- Doplňující informace:
+    - Blok 4: včetně prostorových panelových dat, tj. od slidu 72 do konce
+    - Blok 2: jen do slidu 53, pouze hlavní témata 
+  
+Vzorce ke zkoušce (na základě dotazu):  
+- Blok 4, vzorce k testu: typy modelů, popis prvků modelu a jejich základních vlastností  
+- Blok 4, ostatní vzorce: diagnostické testy, věrohodnostní funkce, kernely (výstupy testů je třeba umět interpretovat)
+  
+- Ostatní bloky analogicky. Například:
+    - Blok 3, podmínky slabé (weak) a vnitřní (intrinsic) stacionarity, semivariogram (teoretický, empirický): ano, naopak jednotlivé funkční formy pro fitování empirického semivariogramu ne.
+    - Blok 3, Moranovo I: základní vzorec a testovací statistika ano, naopak rozptyl při platnosti nulové hypotézy ne, vzorec pro Gearyho C ne  (výstupy testů je třeba umět interpretovat). 
+
 --- 
+
+
 
 ## Seminární práce 
 
