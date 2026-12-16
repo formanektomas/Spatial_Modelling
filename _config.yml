@@ -5,6 +5,6 @@ description: "Study materials: lectures and R-labs/seminars"
 
 exclude:
   - R_labs/
-  - presentation_code/
+  - presentation_codes/
   - data/
   - .Rproj.user/

@@ -23,7 +23,7 @@ University of Economics, Prague
 
 Open `Spatial_Modelling.Rproj` in RStudio before running or rendering the materials. Shared datasets are in `data/`, and scripts use `here::here()` so their paths resolve from the project root. Install `{here}` once with `install.packages("here")`.
 
-The repository is organized into `presentations/`, `presentation_code/`, `data/`, and R labs grouped under `R_labs/Block1/` through `R_labs/Block5/`.
+The repository is organized into `presentations/`, `presentation_codes/`, `data/`, and R labs grouped under `R_labs/Block1/` through `R_labs/Block5/`.
 
 --- 
 
