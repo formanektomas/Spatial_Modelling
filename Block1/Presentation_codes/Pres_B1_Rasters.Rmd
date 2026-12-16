@@ -1009,7 +1009,7 @@ try(D5_osm <- osm_d5$osm_lines)
 # If osm database is not responding (heavy traffic is common)
 # you can read the D5_osm next 
 # (the OSM dowload has 4MB+, so just the linestring are stored)
-D5_osm <- st_read("R_lab/data/D5_osm.gpkg")
+D5_osm <- st_read("data/D5_osm.gpkg")
 # ------------------------------------------------------------
 
 
