@@ -1,0 +1,4 @@
+# Keep data and generated files from line-ending conversion.
+*.csv -text
+*.pdf binary
+*.html -text
